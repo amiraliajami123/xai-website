@@ -1,6 +1,9 @@
 
 const $ = selector => document.querySelector(selector);
 
+// آدرس سرور اصلی XAI روی Render
+const API_BASE = "https://xai-server-xmdx.onrender.com";
+
 const AUTH_EMAIL_KEY = "xai_auth_email";
 let currentEmail = "";
 let history = [];
@@ -28,9 +31,13 @@ function makeChat() {
 function readChats() {
   try {
     const data = JSON.parse(localStorage.getItem(chatsKey()) || "[]");
-    return Array.isArray(data) ? data.filter(c =>
-      c && typeof c.id === "string" && Array.isArray(c.messages)
-    ) : [];
+    if (!Array.isArray(data)) return [];
+
+    return data.filter(chat =>
+      chat &&
+      typeof chat.id === "string" &&
+      Array.isArray(chat.messages)
+    );
   } catch {
     return [];
   }
@@ -40,11 +47,13 @@ function persistChats() {
   try {
     savedChats.sort((a, b) => b.updatedAt - a.updatedAt);
     savedChats = savedChats.slice(0, 100);
+
     localStorage.setItem(chatsKey(), JSON.stringify(savedChats));
     localStorage.setItem(activeKey(), activeChatId);
   } catch (error) {
     console.error("Chat storage error:", error);
   }
+
   renderChatList();
 }
 
@@ -54,15 +63,17 @@ function getActiveChat() {
 
 function saveHistory() {
   if (!currentEmail || !activeChatId) return;
+
   const chat = getActiveChat();
   if (!chat) return;
 
   chat.messages = history.slice(-30);
   chat.updatedAt = Date.now();
 
-  const first = history.find(m => m.role === "user");
-  if (first && chat.title === "گفت‌وگوی جدید") {
-    chat.title = first.content.slice(0, 32);
+  const firstUserMessage = history.find(m => m.role === "user");
+
+  if (firstUserMessage && chat.title === "گفت‌وگوی جدید") {
+    chat.title = firstUserMessage.content.slice(0, 32);
   }
 
   persistChats();
@@ -77,26 +88,31 @@ function initializeChatHistory() {
   savedChats = readChats();
 
   if (!savedChats.length) {
-    try {
-      const old = JSON.parse(
-        localStorage.getItem("xai_1_chat_" + currentEmail) || "[]"
-      );
+    const oldKey = "xai_1_chat_" + currentEmail;
 
-      if (Array.isArray(old) && old.length) {
+    try {
+      const oldMessages = JSON.parse(localStorage.getItem(oldKey) || "[]");
+
+      if (Array.isArray(oldMessages) && oldMessages.length) {
         const first = makeChat();
-        first.messages = old.slice(-30);
-        const userMessage = old.find(m => m.role === "user");
-        first.title = userMessage
-          ? userMessage.content.slice(0, 32)
+        first.messages = oldMessages.slice(-30);
+
+        const firstUser = first.messages.find(m => m.role === "user");
+
+        first.title = firstUser
+          ? firstUser.content.slice(0, 32)
           : "گفت‌وگوی قبلی";
+
         savedChats.push(first);
       }
-    } catch {}
+    } catch (error) {
+      console.warn("Old history:", error);
+    }
   }
 
   activeChatId = localStorage.getItem(activeKey()) || "";
 
-  if (!savedChats.some(c => c.id === activeChatId)) {
+  if (!savedChats.some(chat => chat.id === activeChatId)) {
     if (!savedChats.length) savedChats.push(makeChat());
     activeChatId = savedChats[0].id;
   }
@@ -126,7 +142,9 @@ function renderChatList() {
   heading.textContent = "گفت‌وگوهای قبلی";
   panel.appendChild(heading);
 
-  savedChats.slice().sort((a, b) => b.updatedAt - a.updatedAt)
+  savedChats
+    .slice()
+    .sort((a, b) => b.updatedAt - a.updatedAt)
     .forEach(chat => {
       const row = document.createElement("div");
       row.className = "xai-history-row";
@@ -136,10 +154,13 @@ function renderChatList() {
       open.className = "xai-history-open";
       open.textContent = chat.title || "گفت‌وگوی جدید";
 
-      if (chat.id === activeChatId) open.classList.add("selected");
+      if (chat.id === activeChatId) {
+        open.classList.add("selected");
+      }
 
       open.addEventListener("click", () => {
         if (busy) return;
+
         saveHistory();
         activeChatId = chat.id;
         localStorage.setItem(activeKey(), activeChatId);
@@ -156,11 +177,14 @@ function renderChatList() {
 
       remove.addEventListener("click", event => {
         event.stopPropagation();
-        savedChats = savedChats.filter(c => c.id !== chat.id);
+
+        savedChats = savedChats.filter(item => item.id !== chat.id);
 
         if (activeChatId === chat.id) {
           const next = savedChats[0] || makeChat();
+
           if (!savedChats.length) savedChats.push(next);
+
           activeChatId = next.id;
           history = [];
           localStorage.setItem(activeKey(), activeChatId);
@@ -177,6 +201,7 @@ function renderChatList() {
 
 function createNewChat() {
   if (busy) return;
+
   saveHistory();
 
   const chat = makeChat();
@@ -190,9 +215,9 @@ function createNewChat() {
 }
 
 function setAuthMessage(message, isError = false) {
-  const el = $("#authMessage");
-  el.textContent = message || "";
-  el.classList.toggle("error", isError);
+  const element = $("#authMessage");
+  element.textContent = message || "";
+  element.classList.toggle("error", isError);
 }
 
 function showAuth() {
@@ -203,31 +228,42 @@ function showAuth() {
 function showApp(email) {
   currentEmail = email;
   localStorage.setItem(AUTH_EMAIL_KEY, email);
+
   $("#accountEmail").textContent = email;
   $("#authView").classList.add("hidden");
   $("#appView").classList.remove("hidden");
+
   initializeChatHistory();
   checkStatus();
 }
 
 function profileMessage(message, isError = false) {
-  const el = $("#profileMessage");
-  el.textContent = message || "";
-  el.classList.toggle("error", isError);
+  const element = $("#profileMessage");
+  element.textContent = message || "";
+  element.classList.toggle("error", isError);
 }
 
+// همه درخواست‌های API از این تابع به Render ارسال می‌شوند.
 async function api(url, body, method = "POST") {
   const options = {
     method,
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin"
+    headers: {
+      "Content-Type": "application/json"
+    },
+    credentials: "include"
   };
 
-  if (method !== "GET") options.body = JSON.stringify(body || {});
+  if (method !== "GET") {
+    options.body = JSON.stringify(body || {});
+  }
 
-  const response = await fetch(url, options);
+  const response = await fetch(API_BASE + url, options);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || "درخواست ناموفق بود.");
+
+  if (!response.ok) {
+    throw new Error(data.error || "درخواست ناموفق بود.");
+  }
+
   return data;
 }
 
@@ -237,15 +273,11 @@ async function openProfile() {
   $("#saveProfile").disabled = true;
 
   try {
-    const response = await fetch("/api/profile", {
-      credentials: "same-origin"
-    });
-    const data = await response.json();
-
-    if (!response.ok) throw new Error(data.error || "دریافت پروفایل ناموفق بود.");
+    const data = await api("/api/profile", null, "GET");
 
     $("#profileName").value = data.profile.name || "";
     $("#profileEmail").value = data.profile.email;
+
     $("#profileJoined").textContent = data.profile.createdAt
       ? new Date(data.profile.createdAt).toLocaleDateString("fa-IR")
       : "نامشخص";
@@ -260,6 +292,7 @@ async function openProfile() {
 }
 
 $("#profileButton").addEventListener("click", openProfile);
+
 $("#closeProfile").addEventListener("click", () => {
   $("#profileDialog").classList.add("hidden");
   profileMessage("");
@@ -273,19 +306,24 @@ $("#profileDialog").addEventListener("click", event => {
 });
 
 document.addEventListener("keydown", event => {
-  if (event.key === "Escape") $("#profileDialog").classList.add("hidden");
+  if (event.key === "Escape") {
+    $("#profileDialog").classList.add("hidden");
+  }
 });
 
 $("#profileForm").addEventListener("submit", async event => {
   event.preventDefault();
+
   const button = $("#saveProfile");
   button.disabled = true;
   profileMessage("در حال ذخیره...");
 
   try {
-    const result = await api("/api/profile", {
-      name: $("#profileName").value
-    }, "PATCH");
+    const result = await api(
+      "/api/profile",
+      { name: $("#profileName").value },
+      "PATCH"
+    );
 
     profileMessage("پروفایل با موفقیت ذخیره شد.");
     $("#accountEmail").textContent = result.profile.email;
@@ -296,19 +334,29 @@ $("#profileForm").addEventListener("submit", async event => {
   }
 });
 
+// ارسال کد ورود به ایمیل
 $("#emailForm").addEventListener("submit", async event => {
   event.preventDefault();
+
   const email = $("#emailInput").value.trim().toLowerCase();
   const button = $("#requestCode");
+
+  if (!email) {
+    setAuthMessage("لطفاً ایمیل خود را وارد کن.", true);
+    return;
+  }
+
   button.disabled = true;
   setAuthMessage("در حال ارسال کد...");
 
   try {
     const result = await api("/api/auth/request-code", { email });
+
     $("#emailInput").value = email;
     $("#emailForm").classList.add("hidden");
     $("#codeForm").classList.remove("hidden");
     $("#authTitle").textContent = "تأیید ایمیل";
+
     setAuthMessage(result.message || "کد ارسال شد.");
     $("#codeInput").focus();
   } catch (error) {
@@ -318,11 +366,14 @@ $("#emailForm").addEventListener("submit", async event => {
   }
 });
 
+// تأیید کد ایمیل
 $("#codeForm").addEventListener("submit", async event => {
   event.preventDefault();
+
   const email = $("#emailInput").value.trim().toLowerCase();
   const code = $("#codeInput").value.trim();
   const button = $("#verifyCode");
+
   button.disabled = true;
   setAuthMessage("در حال بررسی کد...");
 
@@ -346,13 +397,13 @@ $("#changeEmail").addEventListener("click", () => {
 });
 
 $("#logoutButton").addEventListener("click", async () => {
-  saveHistory();
-
   try {
     await api("/api/auth/logout", {});
   } catch (error) {
     console.warn("Logout:", error.message);
   }
+
+  saveHistory();
 
   localStorage.removeItem(AUTH_EMAIL_KEY);
   currentEmail = "";
@@ -365,6 +416,7 @@ $("#logoutButton").addEventListener("click", async () => {
   $("#authTitle").textContent = "ورود یا ثبت‌نام";
   $("#emailInput").value = "";
   $("#codeInput").value = "";
+
   setAuthMessage("");
   showAuth();
 });
@@ -376,8 +428,10 @@ function addMessage(role, content) {
   const element = document.createElement("div");
   element.className = `bubble ${role}`;
   element.textContent = content;
+
   $("#messages").appendChild(element);
   $("#messages").scrollTop = $("#messages").scrollHeight;
+
   return element;
 }
 
@@ -390,17 +444,22 @@ function renderHistory() {
     return;
   }
 
-  history.forEach(message => addMessage(message.role, message.content));
+  history.forEach(message => {
+    addMessage(message.role, message.content);
+  });
 }
 
 $("#newChat").addEventListener("click", createNewChat);
 
+// ارسال پیام به هوش مصنوعی
 $("#chatForm").addEventListener("submit", async event => {
   event.preventDefault();
+
   if (busy) return;
 
   const input = $("#chatInput");
   const message = input.value.trim();
+
   if (!message) return;
 
   if (!activeChatId) {
@@ -410,39 +469,48 @@ $("#chatForm").addEventListener("submit", async event => {
   }
 
   input.value = "";
+
   history.push({ role: "user", content: message });
   history = history.slice(-30);
+
   saveHistory();
   addMessage("user", message);
 
   const waiting = addMessage("assistant", "XAI در حال فکر کردن است...");
   const send = $(".send");
+
   busy = true;
   send.disabled = true;
 
   try {
-    const response = await fetch("/api/chat", {
+    const response = await fetch(API_BASE + "/api/chat", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      credentials: "include",
       body: JSON.stringify({ messages: history })
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
 
     if (response.status === 401) {
       throw new Error("نشست ورود پایان یافته است. دوباره وارد شو.");
     }
 
-    if (!response.ok) throw new Error(data.error || "ارتباط ناموفق بود.");
+    if (!response.ok) {
+      throw new Error(data.error || "ارتباط ناموفق بود.");
+    }
 
     if (typeof data.answer !== "string" || !data.answer.trim()) {
       throw new Error("پاسخ معتبری دریافت نشد.");
     }
 
     waiting.textContent = data.answer;
+
     history.push({ role: "assistant", content: data.answer });
     history = history.slice(-30);
+
     saveHistory();
   } catch (error) {
     waiting.textContent = "خطا: " + error.message;
@@ -459,12 +527,13 @@ $("#chatForm").addEventListener("submit", async event => {
   }
 });
 
+// بررسی وضعیت سرور Render
 async function checkStatus() {
   const label = $("#status");
   const dot = $("#statusDot");
 
   try {
-    const response = await fetch("/api/health");
+    const response = await fetch(API_BASE + "/api/health");
     const data = await response.json();
 
     if (!response.ok || !data.features?.chat) {
@@ -473,19 +542,21 @@ async function checkStatus() {
 
     label.textContent = "هوش مصنوعی متصل است";
     dot.classList.add("online");
-  } catch {
+  } catch (error) {
     label.textContent = "اتصال برقرار نیست";
     dot.classList.remove("online");
+    console.error("Server status:", error);
   }
 }
 
+// بررسی نشست ورود قبلی
 async function initialize() {
   try {
-    const response = await fetch("/api/auth/me", {
-      credentials: "same-origin"
+    const response = await fetch(API_BASE + "/api/auth/me", {
+      credentials: "include"
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
 
     if (data.authenticated && data.user?.email) {
       showApp(data.user.email);
@@ -505,6 +576,7 @@ $("#chatInput").addEventListener("keydown", event => {
   }
 });
 
+// ظاهر تاریخچه چت
 const historyStyle = document.createElement("style");
 
 historyStyle.textContent = `
