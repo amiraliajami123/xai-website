@@ -1,272 +1,558 @@
-// آدرس API آنلاین XAI
-const API_BASE = "https://xai-server-xmdx.onrender.com";
 
-const $ = (id) => document.getElementById(id);
-const authView = $("authView");
-const chatView = $("chatView");
-const requestForm = $("requestForm");
-const verifyForm = $("verifyForm");
-const authMessage = $("authMessage");
-const messagesEl = $("messages");
-const welcomeEl = $("welcome");
-const chatForm = $("chatForm");
-const messageInput = $("messageInput");
-const sendBtn = $("sendBtn");
-const STORAGE_KEY = "xai_web_chat_v1";
+const $ = selector => document.querySelector(selector);
 
+const AUTH_EMAIL_KEY = "xai_auth_email";
 let currentEmail = "";
-let conversation = [];
+let history = [];
 let busy = false;
+let activeChatId = "";
+let savedChats = [];
 
-async function api(path, options = {}) {
-  const response = await fetch(API_BASE + path, {
-    ...options,
-    credentials: "include",
-    headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(options.headers || {})
-    }
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `خطای سرور (${response.status})`);
-  return data;
+function chatsKey() {
+  return "xai_chats_v2_" + currentEmail;
 }
 
-function setMessage(element, text, isError = false) {
-  element.textContent = text || "";
-  element.classList.toggle("error", Boolean(isError));
+function activeKey() {
+  return "xai_active_chat_v2_" + currentEmail;
+}
+
+function makeChat() {
+  return {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    title: "گفت‌وگوی جدید",
+    messages: [],
+    updatedAt: Date.now()
+  };
+}
+
+function readChats() {
+  try {
+    const data = JSON.parse(localStorage.getItem(chatsKey()) || "[]");
+    return Array.isArray(data) ? data.filter(c =>
+      c && typeof c.id === "string" && Array.isArray(c.messages)
+    ) : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistChats() {
+  try {
+    savedChats.sort((a, b) => b.updatedAt - a.updatedAt);
+    savedChats = savedChats.slice(0, 100);
+    localStorage.setItem(chatsKey(), JSON.stringify(savedChats));
+    localStorage.setItem(activeKey(), activeChatId);
+  } catch (error) {
+    console.error("Chat storage error:", error);
+  }
+  renderChatList();
+}
+
+function getActiveChat() {
+  return savedChats.find(chat => chat.id === activeChatId);
+}
+
+function saveHistory() {
+  if (!currentEmail || !activeChatId) return;
+  const chat = getActiveChat();
+  if (!chat) return;
+
+  chat.messages = history.slice(-30);
+  chat.updatedAt = Date.now();
+
+  const first = history.find(m => m.role === "user");
+  if (first && chat.title === "گفت‌وگوی جدید") {
+    chat.title = first.content.slice(0, 32);
+  }
+
+  persistChats();
+}
+
+function loadHistory() {
+  const chat = getActiveChat();
+  history = chat ? chat.messages.slice(-30) : [];
+}
+
+function initializeChatHistory() {
+  savedChats = readChats();
+
+  if (!savedChats.length) {
+    try {
+      const old = JSON.parse(
+        localStorage.getItem("xai_1_chat_" + currentEmail) || "[]"
+      );
+
+      if (Array.isArray(old) && old.length) {
+        const first = makeChat();
+        first.messages = old.slice(-30);
+        const userMessage = old.find(m => m.role === "user");
+        first.title = userMessage
+          ? userMessage.content.slice(0, 32)
+          : "گفت‌وگوی قبلی";
+        savedChats.push(first);
+      }
+    } catch {}
+  }
+
+  activeChatId = localStorage.getItem(activeKey()) || "";
+
+  if (!savedChats.some(c => c.id === activeChatId)) {
+    if (!savedChats.length) savedChats.push(makeChat());
+    activeChatId = savedChats[0].id;
+  }
+
+  loadHistory();
+  persistChats();
+  renderHistory();
+}
+
+function renderChatList() {
+  const button = $("#newChat");
+  if (!button) return;
+
+  let panel = $("#chatHistory");
+
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.id = "chatHistory";
+    panel.className = "xai-chat-history";
+    button.insertAdjacentElement("afterend", panel);
+  }
+
+  panel.innerHTML = "";
+
+  const heading = document.createElement("div");
+  heading.className = "side-label";
+  heading.textContent = "گفت‌وگوهای قبلی";
+  panel.appendChild(heading);
+
+  savedChats.slice().sort((a, b) => b.updatedAt - a.updatedAt)
+    .forEach(chat => {
+      const row = document.createElement("div");
+      row.className = "xai-history-row";
+
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "xai-history-open";
+      open.textContent = chat.title || "گفت‌وگوی جدید";
+
+      if (chat.id === activeChatId) open.classList.add("selected");
+
+      open.addEventListener("click", () => {
+        if (busy) return;
+        saveHistory();
+        activeChatId = chat.id;
+        localStorage.setItem(activeKey(), activeChatId);
+        loadHistory();
+        renderHistory();
+        renderChatList();
+      });
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "xai-history-delete";
+      remove.textContent = "×";
+      remove.title = "حذف گفت‌وگو";
+
+      remove.addEventListener("click", event => {
+        event.stopPropagation();
+        savedChats = savedChats.filter(c => c.id !== chat.id);
+
+        if (activeChatId === chat.id) {
+          const next = savedChats[0] || makeChat();
+          if (!savedChats.length) savedChats.push(next);
+          activeChatId = next.id;
+          history = [];
+          localStorage.setItem(activeKey(), activeChatId);
+          renderHistory();
+        }
+
+        persistChats();
+      });
+
+      row.append(open, remove);
+      panel.appendChild(row);
+    });
+}
+
+function createNewChat() {
+  if (busy) return;
+  saveHistory();
+
+  const chat = makeChat();
+  savedChats.unshift(chat);
+  activeChatId = chat.id;
+  history = [];
+
+  persistChats();
+  renderHistory();
+  $("#chatInput").focus();
+}
+
+function setAuthMessage(message, isError = false) {
+  const el = $("#authMessage");
+  el.textContent = message || "";
+  el.classList.toggle("error", isError);
 }
 
 function showAuth() {
-  authView.hidden = false;
-  chatView.hidden = true;
-  $("logoutBtn").hidden = true;
-  $("accountLabel").hidden = true;
+  $("#authView").classList.remove("hidden");
+  $("#appView").classList.add("hidden");
 }
 
-function showChat(email) {
+function showApp(email) {
   currentEmail = email;
-  authView.hidden = true;
-  chatView.hidden = false;
-  $("logoutBtn").hidden = false;
-  $("accountLabel").hidden = false;
-  $("accountLabel").textContent = email;
-  $("profileEmail").textContent = email;
-  $("dialogEmail").textContent = email;
-  loadConversation();
-  loadProfile();
-  renderMessages();
+  localStorage.setItem(AUTH_EMAIL_KEY, email);
+  $("#accountEmail").textContent = email;
+  $("#authView").classList.add("hidden");
+  $("#appView").classList.remove("hidden");
+  initializeChatHistory();
+  checkStatus();
 }
 
-function normalizeDigits(value) {
-  return value.replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d));
+function profileMessage(message, isError = false) {
+  const el = $("#profileMessage");
+  el.textContent = message || "";
+  el.classList.toggle("error", isError);
 }
 
-function loadConversation() {
+async function api(url, body, method = "POST") {
+  const options = {
+    method,
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin"
+  };
+
+  if (method !== "GET") options.body = JSON.stringify(body || {});
+
+  const response = await fetch(url, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "درخواست ناموفق بود.");
+  return data;
+}
+
+async function openProfile() {
+  $("#profileDialog").classList.remove("hidden");
+  profileMessage("در حال دریافت اطلاعات...");
+  $("#saveProfile").disabled = true;
+
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    conversation = Array.isArray(saved) ? saved.filter(m =>
-      m && ["user", "assistant"].includes(m.role) && typeof m.content === "string"
-    ).slice(-30) : [];
-  } catch {
-    conversation = [];
-  }
-}
+    const response = await fetch("/api/profile", {
+      credentials: "same-origin"
+    });
+    const data = await response.json();
 
-function saveConversation() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(conversation.slice(-30)));
-}
+    if (!response.ok) throw new Error(data.error || "دریافت پروفایل ناموفق بود.");
 
-function renderMessages() {
-  messagesEl.querySelectorAll(".message-row").forEach(node => node.remove());
-  welcomeEl.hidden = conversation.length > 0;
-  conversation.forEach(message => addMessageNode(message.role, message.content));
-  messagesEl.scrollTop = messagesEl.scrollHeight;
-}
+    $("#profileName").value = data.profile.name || "";
+    $("#profileEmail").value = data.profile.email;
+    $("#profileJoined").textContent = data.profile.createdAt
+      ? new Date(data.profile.createdAt).toLocaleDateString("fa-IR")
+      : "نامشخص";
 
-function addMessageNode(role, content, pending = false) {
-  const row = document.createElement("div");
-  row.className = `message-row ${role === "user" ? "from-user" : "from-ai"}`;
-  const avatar = document.createElement("div");
-  avatar.className = "message-avatar";
-  avatar.textContent = role === "user" ? "شما" : "X";
-  const bubble = document.createElement("div");
-  bubble.className = "message-bubble";
-  bubble.textContent = content;
-  if (pending) bubble.classList.add("typing");
-  row.append(avatar, bubble);
-  messagesEl.appendChild(row);
-  messagesEl.scrollTop = messagesEl.scrollHeight;
-  return { row, bubble };
-}
-
-async function loadProfile() {
-  try {
-    const data = await api("/api/profile");
-    const name = data.profile?.name || "کاربر XAI";
-    $("profileName").textContent = name;
-    $("nameInput").value = data.profile?.name || "";
+    profileMessage("");
+    $("#profileName").focus();
   } catch (error) {
-    console.warn("Profile:", error.message);
+    profileMessage(error.message, true);
+  } finally {
+    $("#saveProfile").disabled = false;
   }
 }
 
-requestForm.addEventListener("submit", async (event) => {
+$("#profileButton").addEventListener("click", openProfile);
+$("#closeProfile").addEventListener("click", () => {
+  $("#profileDialog").classList.add("hidden");
+  profileMessage("");
+});
+
+$("#profileDialog").addEventListener("click", event => {
+  if (event.target === $("#profileDialog")) {
+    $("#profileDialog").classList.add("hidden");
+    profileMessage("");
+  }
+});
+
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") $("#profileDialog").classList.add("hidden");
+});
+
+$("#profileForm").addEventListener("submit", async event => {
   event.preventDefault();
-  const email = $("emailInput").value.trim().toLowerCase();
-  setMessage(authMessage, "در حال ارسال کد...");
-  const button = requestForm.querySelector("button[type=submit]");
+  const button = $("#saveProfile");
   button.disabled = true;
-  try {
-    const result = await api("/api/auth/request-code", {
-      method: "POST",
-      body: JSON.stringify({ email })
-    });
-    currentEmail = email;
-    requestForm.hidden = true;
-    verifyForm.hidden = false;
-    $("codeInput").focus();
-    setMessage(authMessage, result.message || "کد تأیید ارسال شد.");
-  } catch (error) {
-    setMessage(authMessage, error.message, true);
-  } finally {
-    button.disabled = false;
-  }
-});
+  profileMessage("در حال ذخیره...");
 
-verifyForm.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const code = normalizeDigits($("codeInput").value.trim());
-  setMessage(authMessage, "در حال بررسی کد...");
-  const button = verifyForm.querySelector("button[type=submit]");
-  button.disabled = true;
-  try {
-    const result = await api("/api/auth/verify-code", {
-      method: "POST",
-      body: JSON.stringify({ email: currentEmail, code })
-    });
-    showChat(result.user?.email || currentEmail);
-  } catch (error) {
-    setMessage(authMessage, error.message, true);
-  } finally {
-    button.disabled = false;
-  }
-});
-
-$("changeEmailBtn").addEventListener("click", () => {
-  verifyForm.hidden = true;
-  requestForm.hidden = false;
-  $("codeInput").value = "";
-  setMessage(authMessage, "");
-});
-
-async function sendMessage(text) {
-  if (busy || !text.trim()) return;
-  busy = true;
-  sendBtn.disabled = true;
-  welcomeEl.hidden = true;
-  conversation.push({ role: "user", content: text.trim() });
-  addMessageNode("user", text.trim());
-  saveConversation();
-  const pending = addMessageNode("assistant", "XAI در حال فکر کردنه...", true);
-  try {
-    const result = await api("/api/chat", {
-      method: "POST",
-      body: JSON.stringify({ messages: conversation.slice(-30) })
-    });
-    if (typeof result.answer !== "string" || !result.answer.trim()) {
-      throw new Error("پاسخی از هوش مصنوعی دریافت نشد.");
-    }
-    pending.bubble.textContent = result.answer;
-    pending.bubble.classList.remove("typing");
-    conversation.push({ role: "assistant", content: result.answer });
-    conversation = conversation.slice(-30);
-    saveConversation();
-  } catch (error) {
-    pending.row.remove();
-    addMessageNode("assistant", "ارسال پیام ناموفق بود: " + error.message);
-    conversation.pop();
-    saveConversation();
-  } finally {
-    busy = false;
-    sendBtn.disabled = false;
-    messageInput.focus();
-  }
-}
-
-chatForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  const text = messageInput.value;
-  if (!text.trim()) return;
-  messageInput.value = "";
-  messageInput.style.height = "auto";
-  sendMessage(text);
-});
-
-messageInput.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    chatForm.requestSubmit();
-  }
-});
-messageInput.addEventListener("input", () => {
-  messageInput.style.height = "auto";
-  messageInput.style.height = Math.min(messageInput.scrollHeight, 150) + "px";
-});
-
-document.querySelectorAll("[data-prompt]").forEach(button => {
-  button.addEventListener("click", () => {
-    messageInput.value = button.dataset.prompt;
-    chatForm.requestSubmit();
-  });
-});
-
-$("newChatBtn").addEventListener("click", () => {
-  conversation = [];
-  saveConversation();
-  renderMessages();
-  messageInput.focus();
-});
-
-$("profileBtn").addEventListener("click", () => $("profileDialog").showModal());
-$("profileForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const name = $("nameInput").value.trim();
-  setMessage($("profileMessage"), "در حال ذخیره...");
   try {
     const result = await api("/api/profile", {
-      method: "PATCH",
-      body: JSON.stringify({ name })
-    });
-    $("profileName").textContent = result.profile.name;
-    setMessage($("profileMessage"), "نام با موفقیت ذخیره شد.");
+      name: $("#profileName").value
+    }, "PATCH");
+
+    profileMessage("پروفایل با موفقیت ذخیره شد.");
+    $("#accountEmail").textContent = result.profile.email;
   } catch (error) {
-    setMessage($("profileMessage"), error.message, true);
+    profileMessage(error.message, true);
+  } finally {
+    button.disabled = false;
   }
 });
 
-$("logoutBtn").addEventListener("click", async () => {
+$("#emailForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const email = $("#emailInput").value.trim().toLowerCase();
+  const button = $("#requestCode");
+  button.disabled = true;
+  setAuthMessage("در حال ارسال کد...");
+
   try {
-    await api("/api/auth/logout", { method: "POST" });
+    const result = await api("/api/auth/request-code", { email });
+    $("#emailInput").value = email;
+    $("#emailForm").classList.add("hidden");
+    $("#codeForm").classList.remove("hidden");
+    $("#authTitle").textContent = "تأیید ایمیل";
+    setAuthMessage(result.message || "کد ارسال شد.");
+    $("#codeInput").focus();
+  } catch (error) {
+    setAuthMessage(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#codeForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const email = $("#emailInput").value.trim().toLowerCase();
+  const code = $("#codeInput").value.trim();
+  const button = $("#verifyCode");
+  button.disabled = true;
+  setAuthMessage("در حال بررسی کد...");
+
+  try {
+    const result = await api("/api/auth/verify-code", { email, code });
+    showApp(result.user.email);
+  } catch (error) {
+    setAuthMessage(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#changeEmail").addEventListener("click", () => {
+  $("#codeForm").classList.add("hidden");
+  $("#emailForm").classList.remove("hidden");
+  $("#authTitle").textContent = "ورود یا ثبت‌نام";
+  $("#codeInput").value = "";
+  setAuthMessage("");
+  $("#emailInput").focus();
+});
+
+$("#logoutButton").addEventListener("click", async () => {
+  saveHistory();
+
+  try {
+    await api("/api/auth/logout", {});
   } catch (error) {
     console.warn("Logout:", error.message);
   }
+
+  localStorage.removeItem(AUTH_EMAIL_KEY);
   currentEmail = "";
+  history = [];
+  savedChats = [];
+  activeChatId = "";
+
+  $("#emailForm").classList.remove("hidden");
+  $("#codeForm").classList.add("hidden");
+  $("#authTitle").textContent = "ورود یا ثبت‌نام";
+  $("#emailInput").value = "";
+  $("#codeInput").value = "";
+  setAuthMessage("");
   showAuth();
-  requestForm.hidden = false;
-  verifyForm.hidden = true;
-  setMessage(authMessage, "از حساب خارج شدی.");
 });
 
-(async function init() {
+function addMessage(role, content) {
+  const welcome = $(".welcome");
+  if (welcome) welcome.remove();
+
+  const element = document.createElement("div");
+  element.className = `bubble ${role}`;
+  element.textContent = content;
+  $("#messages").appendChild(element);
+  $("#messages").scrollTop = $("#messages").scrollHeight;
+  return element;
+}
+
+function renderHistory() {
+  $("#messages").innerHTML = "";
+
+  if (!history.length) {
+    $("#messages").innerHTML =
+      '<div class="welcome"><div class="biglogo">X</div><h2>سلام! من XAI هستم.</h2><p>چه کاری برات انجام بدم؟</p></div>';
+    return;
+  }
+
+  history.forEach(message => addMessage(message.role, message.content));
+}
+
+$("#newChat").addEventListener("click", createNewChat);
+
+$("#chatForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (busy) return;
+
+  const input = $("#chatInput");
+  const message = input.value.trim();
+  if (!message) return;
+
+  if (!activeChatId) {
+    const chat = makeChat();
+    savedChats.unshift(chat);
+    activeChatId = chat.id;
+  }
+
+  input.value = "";
+  history.push({ role: "user", content: message });
+  history = history.slice(-30);
+  saveHistory();
+  addMessage("user", message);
+
+  const waiting = addMessage("assistant", "XAI در حال فکر کردن است...");
+  const send = $(".send");
+  busy = true;
+  send.disabled = true;
+
   try {
-    const result = await api("/api/auth/me");
-    if (result.authenticated && result.user?.email) {
-      showChat(result.user.email);
+    const response = await fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ messages: history })
+    });
+
+    const data = await response.json();
+
+    if (response.status === 401) {
+      throw new Error("نشست ورود پایان یافته است. دوباره وارد شو.");
+    }
+
+    if (!response.ok) throw new Error(data.error || "ارتباط ناموفق بود.");
+
+    if (typeof data.answer !== "string" || !data.answer.trim()) {
+      throw new Error("پاسخ معتبری دریافت نشد.");
+    }
+
+    waiting.textContent = data.answer;
+    history.push({ role: "assistant", content: data.answer });
+    history = history.slice(-30);
+    saveHistory();
+  } catch (error) {
+    waiting.textContent = "خطا: " + error.message;
+
+    if (history.length && history[history.length - 1].role === "user") {
+      history.pop();
+      saveHistory();
+      renderHistory();
+    }
+  } finally {
+    busy = false;
+    send.disabled = false;
+    input.focus();
+  }
+});
+
+async function checkStatus() {
+  const label = $("#status");
+  const dot = $("#statusDot");
+
+  try {
+    const response = await fetch("/api/health");
+    const data = await response.json();
+
+    if (!response.ok || !data.features?.chat) {
+      throw new Error("تنظیمات اتصال کامل نیست");
+    }
+
+    label.textContent = "هوش مصنوعی متصل است";
+    dot.classList.add("online");
+  } catch {
+    label.textContent = "اتصال برقرار نیست";
+    dot.classList.remove("online");
+  }
+}
+
+async function initialize() {
+  try {
+    const response = await fetch("/api/auth/me", {
+      credentials: "same-origin"
+    });
+
+    const data = await response.json();
+
+    if (data.authenticated && data.user?.email) {
+      showApp(data.user.email);
       return;
     }
   } catch (error) {
-    setMessage(authMessage, "ارتباط با سرور برقرار نشد: " + error.message, true);
+    console.warn("Auth status:", error.message);
   }
+
   showAuth();
-})();
+}
+
+$("#chatInput").addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    $("#chatForm").requestSubmit();
+  }
+});
+
+const historyStyle = document.createElement("style");
+
+historyStyle.textContent = `
+.xai-chat-history {
+  margin-top: 18px;
+  overflow-y: auto;
+  max-height: 48vh;
+  padding: 0 4px;
+}
+.xai-history-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 5px 0;
+}
+.xai-history-open {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  padding: 10px;
+  color: #c7c9d1;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.xai-history-open:hover,
+.xai-history-open.selected {
+  background: #191c25;
+  border-color: #343744;
+  color: white;
+}
+.xai-history-delete {
+  border: 0;
+  background: transparent;
+  color: #888;
+  font-size: 20px;
+  cursor: pointer;
+  padding: 5px 9px;
+}
+.xai-history-delete:hover {
+  color: #ff5555;
+}
+`;
+
+document.head.appendChild(historyStyle);
+
+initialize();
