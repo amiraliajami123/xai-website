@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#09090b">
+  <title>XAI — گفت‌وگوی هوشمند</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body class="app-body">
+  <header class="topbar app-topbar">
+    <a class="brand" href="index.html"><span class="brand-mark">X</span><span>XAI</span></a>
+    <div class="app-top-actions">
+      <a class="back-link" href="index.html">صفحهٔ اصلی</a>
+      <span id="accountLabel" class="account-label" hidden></span>
+      <button id="logoutBtn" class="small-btn" hidden>خروج</button>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <section id="authView" class="auth-card">
+      <div class="auth-logo">X</div>
+      <span class="section-kicker">ورود امن به XAI</span>
+      <h1>به گفت‌وگو خوش آمدی</h1>
+      <p class="auth-copy">برای ورود، ایمیلت را وارد کن تا کد تأیید برایت ارسال شود.</p>
+      <form id="requestForm">
+        <label for="emailInput">آدرس ایمیل</label>
+        <input id="emailInput" type="email" autocomplete="email" placeholder="name@example.com" required maxlength="254" dir="ltr">
+        <button class="button button-primary full-btn" type="submit">ارسال کد ورود</button>
+      </form>
+      <form id="verifyForm" hidden>
+        <label for="codeInput">کد شش‌رقمی ایمیل</label>
+        <input id="codeInput" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="۱۲۳۴۵۶" maxlength="6" pattern="[0-9۰-۹]{6}" required dir="ltr">
+        <button class="button button-primary full-btn" type="submit">تأیید و ورود</button>
+        <button id="changeEmailBtn" class="text-btn" type="button">تغییر ایمیل</button>
+      </form>
+      <p id="authMessage" class="status-message" role="status"></p>
+      <a class="back-home" href="index.html">← بازگشت به وب‌سایت</a>
+    </section>
+
+    <section id="chatView" class="chat-panel" hidden>
+      <aside class="chat-sidebar">
+        <div class="sidebar-head"><span class="brand-mark">X</span><b>گفت‌وگوهای XAI</b></div>
+        <button id="newChatBtn" class="new-chat-btn">＋ گفت‌وگوی جدید</button>
+        <div class="sidebar-note">گفت‌وگوها در همین مرورگر ذخیره می‌شوند.</div>
+        <div class="sidebar-bottom">
+          <div class="user-avatar">X</div>
+          <div class="user-info"><b id="profileName">کاربر XAI</b><small id="profileEmail"></small></div>
+          <button id="profileBtn" class="icon-btn" title="ویرایش نام" aria-label="ویرایش نام">⚙</button>
+        </div>
+      </aside>
+
+      <section class="chat-main">
+        <div class="chat-heading">
+          <div><span class="online-dot"></span><b>XAI</b><small>دستیار هوش مصنوعی</small></div>
+          <span class="model-tag">نسخهٔ وب</span>
+        </div>
+        <div id="messages" class="messages">
+          <div id="welcome" class="welcome">
+            <div class="welcome-mark">X</div>
+            <h2>چطور می‌تونم کمکت کنم؟</h2>
+            <p>سؤالت رو بنویس تا با هم شروع کنیم.</p>
+            <div class="suggestions">
+              <button type="button" data-prompt="برای یادگیری برنامه‌نویسی از کجا شروع کنم؟">یادگیری برنامه‌نویسی</button>
+              <button type="button" data-prompt="برای پروژه‌ام چند ایده پیشنهاد بده.">ایده‌پردازی برای پروژه</button>
+              <button type="button" data-prompt="این موضوع را ساده و مرحله‌به‌مرحله توضیح بده.">توضیح یک موضوع</button>
+            </div>
+          </div>
+        </div>
+        <form id="chatForm" class="composer">
+          <textarea id="messageInput" rows="1" maxlength="12000" placeholder="پیامت رو برای XAI بنویس..." aria-label="متن پیام"></textarea>
+          <button id="sendBtn" type="submit" aria-label="ارسال پیام">↑</button>
+          <div class="composer-hint">برای ارسال Enter و برای رفتن به خط بعد Shift + Enter</div>
+        </form>
+      </section>
+    </section>
+  </main>
+
+  <dialog id="profileDialog" class="profile-dialog">
+    <form method="dialog" class="dialog-close-row"><button class="icon-btn" aria-label="بستن">×</button></form>
+    <h2>پروفایل</h2>
+    <p id="dialogEmail" class="dialog-email"></p>
+    <form id="profileForm">
+      <label for="nameInput">نام نمایشی</label>
+      <input id="nameInput" maxlength="32" minlength="2" placeholder="نام شما">
+      <button class="button button-primary full-btn" type="submit">ذخیرهٔ نام</button>
+    </form>
+    <p id="profileMessage" class="status-message"></p>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>
